@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TRACKED_SETS } from '../src/config/sets';
 import { closeDb, createDb } from '../src/db/client';
+import { checkDatabase } from '../src/db/preflight';
 import { describeError } from '../src/lib/errors';
 import { fetchJson, fetchText } from '../src/lib/http';
 import { cleanupOldData, databaseSizeBytes } from '../src/ingest/retention';
@@ -11,7 +12,15 @@ import { createCardTraderProvider } from '../src/providers/cardtrader/provider';
 import { createPptClient } from '../src/providers/ppt/client';
 import type { ListingProvider } from '../src/providers/types';
 
+// Below the workflows' timeout-minutes (15): a run that stalls mid-way (a query the database never
+// answers) ends red with a message instead of being cancelled by GitHub without one.
+const RUN_DEADLINE_MS = 13 * 60 * 1000;
+
 async function main() {
+  setTimeout(() => {
+    console.error(`Ingestion still running after ${RUN_DEADLINE_MS / 60_000} min: stopped. The database or an API stopped answering.`);
+    process.exit(1);
+  }, RUN_DEADLINE_MS).unref();
   let mode: IngestMode;
   try {
     mode = parseIngestMode(process.argv.slice(2));
@@ -41,8 +50,16 @@ async function main() {
   const ppt = mode !== 'listings' && pptKey ? createPptClient({ apiKey: pptKey }) : undefined;
   if (mode === 'all' && !ppt) console.log('POKEMONPRICETRACKER_API_KEY not set: skipping US prices');
 
-  const db = createDb(url);
+  // connect_timeout in seconds: a pooler that cannot reach the database fails fast instead of hanging.
+  const db = createDb(url, { connect_timeout: 15 });
   try {
+    const dbError = await checkDatabase(db, { log: (line) => console.error(line) });
+    if (dbError !== undefined) {
+      console.error(`Database unreachable, ingest skipped: ${dbError}`);
+      console.error('Check that the Supabase project is running (not paused) and that the INGEST_DATABASE_URL secret is current.');
+      process.exitCode = 1;
+      return;
+    }
     const reports = await runIngestion(
       db,
       { fetchJson: (u) => fetchJson(u, { schema: z.unknown() }), providers, fetchText: (u) => fetchText(u, {}), ppt },
