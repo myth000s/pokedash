@@ -12,7 +12,15 @@ import { createCardTraderProvider } from '../src/providers/cardtrader/provider';
 import { createPptClient } from '../src/providers/ppt/client';
 import type { ListingProvider } from '../src/providers/types';
 
+// Below the workflows' timeout-minutes (15): a run that stalls mid-way (a query the database never
+// answers) ends red with a message instead of being cancelled by GitHub without one.
+const RUN_DEADLINE_MS = 13 * 60 * 1000;
+
 async function main() {
+  setTimeout(() => {
+    console.error(`Ingestion still running after ${RUN_DEADLINE_MS / 60_000} min: stopped. The database or an API stopped answering.`);
+    process.exit(1);
+  }, RUN_DEADLINE_MS).unref();
   let mode: IngestMode;
   try {
     mode = parseIngestMode(process.argv.slice(2));

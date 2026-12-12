@@ -17,10 +17,14 @@ export function createDb(url: string, options: { quiet?: boolean; max?: number; 
   return drizzle(client, { schema }) as unknown as Db;
 }
 
-/** Ends the underlying postgres connection of a Db made by createDb. */
-export async function closeDb(db: Db): Promise<void> {
-  const client = (db as unknown as { $client?: { end?: () => Promise<void> } }).$client;
-  await client?.end?.();
+/**
+ * Ends the underlying postgres connection of a Db made by createDb. Queries still running are
+ * given `timeoutSeconds`, then their sockets are destroyed: without the bound, a query the server
+ * never answers would keep end() and so the process waiting forever.
+ */
+export async function closeDb(db: Db, timeoutSeconds = 5): Promise<void> {
+  const client = (db as unknown as { $client?: { end?: (o?: { timeout?: number }) => Promise<void> } }).$client;
+  await client?.end?.({ timeout: timeoutSeconds });
 }
 
 const globalForDb = globalThis as unknown as { __pokedashDb?: Db };
