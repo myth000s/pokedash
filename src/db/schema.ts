@@ -69,13 +69,21 @@ export const listings = pgTable(
   ],
 );
 
-export const listingPriceHistory = pgTable('listing_price_history', {
-  id: serial('id').primaryKey(),
-  listingId: integer('listing_id').notNull().references(() => listings.id),
-  priceCents: integer('price_cents').notNull(),
-  shippingCents: integer('shipping_cents'),
-  observedAt: ts('observed_at').notNull(),
-});
+export const listingPriceHistory = pgTable(
+  'listing_price_history',
+  {
+    id: serial('id').primaryKey(),
+    listingId: integer('listing_id').notNull().references(() => listings.id),
+    priceCents: integer('price_cents').notNull(),
+    shippingCents: integer('shipping_cents'),
+    observedAt: ts('observed_at').notNull(),
+  },
+  (t) => [
+    // Deleting a listing checks this foreign key: without the index that is one full scan of the
+    // history per deleted listing, and the daily cleanup ran into the 2-minute statement timeout.
+    index('listing_price_history_listing_id_idx').on(t.listingId),
+  ],
+);
 
 export const fxRates = pgTable('fx_rates', {
   rateDate: date('rate_date', { mode: 'string' }).primaryKey(),
