@@ -5,13 +5,14 @@ import * as schema from './schema';
 
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-export function createDb(url: string, options: { quiet?: boolean; max?: number; idle_timeout?: number } = {}): Db {
+export function createDb(url: string, options: { quiet?: boolean; max?: number; idle_timeout?: number; connect_timeout?: number } = {}): Db {
   // prepare: false is required by the Supabase transaction pooler.
   const client = postgres(url, {
     prepare: false,
     ...(options.quiet ? { onnotice: () => {} } : {}),
     ...(options.max !== undefined ? { max: options.max } : {}),
     ...(options.idle_timeout !== undefined ? { idle_timeout: options.idle_timeout } : {}),
+    ...(options.connect_timeout !== undefined ? { connect_timeout: options.connect_timeout } : {}),
   });
   return drizzle(client, { schema }) as unknown as Db;
 }

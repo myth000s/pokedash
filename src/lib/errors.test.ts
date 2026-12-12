@@ -16,4 +16,8 @@ describe('describeError', () => {
     expect(describeError(new Error('boom'))).toBe('boom');
     expect(describeError('x')).toBe('Unknown error');
   });
+  it('adds the cause of a wrapped error', () => {
+    const err = new Error('Failed query: select 1', { cause: new Error('(EAUTHQUERY) auth_query secret check timed out') });
+    expect(describeError(err)).toContain('cause: (EAUTHQUERY)');
+  });
 });

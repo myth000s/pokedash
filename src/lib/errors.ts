@@ -11,5 +11,8 @@ export function describeError(err: unknown): string {
     const more = err.issues.length > MAX_ISSUES ? `; ... ${err.issues.length} issues in total` : '';
     return `Schema validation failed (${err.issues.length} issues): ${shown.join('; ')}${more}`;
   }
-  return err instanceof Error ? err.message : 'Unknown error';
+  if (!(err instanceof Error)) return 'Unknown error';
+  // drizzle wraps driver errors as "Failed query: ..." and keeps the real reason in `cause`.
+  const cause = err.cause instanceof Error ? err.cause.message : undefined;
+  return cause && !err.message.includes(cause) ? `${err.message}\n  cause: ${cause}` : err.message;
 }
