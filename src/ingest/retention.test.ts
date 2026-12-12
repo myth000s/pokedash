@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { cleanupOldData, databaseSizeBytes } from './retention';
 import { benchmarkSnapshots, listingPriceHistory, listings, products, usReferencePrices } from '@/db/schema';
 import type { Db } from '@/db/client';
@@ -50,6 +51,14 @@ describe('cleanupOldData', () => {
     expect(await db.select().from(listingPriceHistory)).toHaveLength(1);
     expect(await db.select().from(usReferencePrices)).toHaveLength(1);
     expect(await db.select().from(benchmarkSnapshots)).toHaveLength(1);
+  });
+});
+
+describe('listing_price_history', () => {
+  it('has an index on listing_id, which the foreign-key check of the cleanup delete needs', async () => {
+    const res = await db.execute(sql`select indexdef from pg_indexes where tablename = 'listing_price_history'`);
+    const rows = (Array.isArray(res) ? res : (res as unknown as { rows: unknown[] }).rows) as { indexdef: string }[];
+    expect(rows.some((r) => /\(listing_id\)/.test(r.indexdef))).toBe(true);
   });
 });
 

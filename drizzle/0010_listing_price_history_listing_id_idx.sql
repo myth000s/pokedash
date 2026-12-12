@@ -1,0 +1,1 @@
+CREATE INDEX "listing_price_history_listing_id_idx" ON "listing_price_history" USING btree ("listing_id");
