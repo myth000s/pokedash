@@ -100,3 +100,28 @@ describe('runIngestion once-per-run downloads', () => {
     expect(fetchJson).toHaveBeenCalledTimes(4);
   });
 });
+
+describe('runIngestion progress', () => {
+  it('names each step before it starts and hands over each set report as soon as the set is done', async () => {
+    const db = await createTestDb();
+    const events: string[] = [];
+    const noUs = { ...JUNGLE, usPrices: false };
+    const reports = await runIngestion(
+      db,
+      {
+        fetchJson: cardmarketFetch(),
+        providers: [fakeProvider('cardtrader', [])],
+        onStep: (step) => events.push(`step ${step}`),
+        onReport: (r) => events.push(`report ${r.set}`),
+      },
+      [noUs, { ...noUs, key: 'fossil' }],
+      new Date('2026-10-20T12:00:00Z'),
+      'daily',
+    );
+    expect(events).toEqual([
+      'step jungle: Cardmarket', 'step jungle: cardtrader', 'report jungle',
+      'step fossil: Cardmarket', 'step fossil: cardtrader', 'report fossil',
+    ]);
+    expect(reports.map((r) => r.set)).toEqual(['jungle', 'fossil']);
+  });
+});

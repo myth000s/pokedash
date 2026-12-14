@@ -52,6 +52,10 @@ export async function runIngestion(
     providers: ListingProvider[];
     fetchText?: (url: string) => Promise<string>;
     ppt?: PptClient;
+    /** Called before each step, so a run that stalls shows where. */
+    onStep?: (step: string) => void;
+    /** Called with each set's report as soon as the set is done. */
+    onReport?: (report: IngestionReport) => void;
   },
   sets: TrackedSet[],
   now: Date,
@@ -72,7 +76,9 @@ export async function runIngestion(
   };
   // The exchange rate is one per day, not per set: fetch it once per run, reported with the first set.
   let fx: IngestionReport['fx'];
+  const step = deps.onStep ?? (() => {});
   if (mode !== 'listings' && deps.fetchText) {
+    step('FX rate');
     try {
       fx = await ingestFxRate(db, { fetchText: deps.fetchText });
     } catch (err) {
@@ -82,6 +88,7 @@ export async function runIngestion(
   for (const [i, set] of sets.entries()) {
     const report: IngestionReport = { set: set.key, providers: [] };
     if (mode !== 'listings') {
+      step(`${set.key}: Cardmarket`);
       try {
         const { products, snapshots } = await ingestCardmarket(db, { fetchJson }, set);
         report.cardmarket = { products, snapshots };
@@ -91,6 +98,7 @@ export async function runIngestion(
       }
     }
     for (const provider of deps.providers) {
+      step(`${set.key}: ${provider.marketplace}`);
       try {
         report.providers.push({ marketplace: provider.marketplace, result: await ingestListings(db, provider, set, now) });
       } catch (err) {
@@ -99,6 +107,7 @@ export async function runIngestion(
     }
     if (i === 0 && fx) report.fx = fx;
     if (mode !== 'listings' && deps.ppt && set.usPrices) {
+      step(`${set.key}: US prices`);
       try {
         report.usPrices = await ingestUsReferencePrices(db, deps.ppt, set.key, now);
       } catch (err) {
@@ -106,6 +115,7 @@ export async function runIngestion(
       }
     }
     reports.push(report);
+    deps.onReport?.(report);
   }
   return reports;
 }

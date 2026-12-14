@@ -71,6 +71,13 @@
       "when": 1792795932701,
       "tag": "0009_drop_available_language_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797099706341,
+      "tag": "0010_listing_price_history_listing_id_idx",
+      "breakpoints": true
     }
   ]
 }
