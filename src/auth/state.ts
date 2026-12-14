@@ -1,6 +1,7 @@
 // Pure auth state: no I/O, so the gate logic is unit-tested without Supabase.
 
-export interface SessionClaims { sub: string; aal?: string; user_metadata?: { must_change_password?: boolean } }
+/** must_change_password lives in app_metadata, which only the secret key (the user script) can write. */
+export interface SessionClaims { sub: string; aal?: string; app_metadata?: { must_change_password?: boolean } }
 export type AuthStatus = 'anonymous' | 'needs-mfa-enrolment' | 'needs-mfa-verification' | 'needs-password-change' | 'ok';
 export type AuthState = { status: 'anonymous' } | { status: Exclude<AuthStatus, 'anonymous'>; userId: string };
 
@@ -14,7 +15,7 @@ export function resolveAuthState(claims: SessionClaims | null, nextLevel: 'aal1'
   if (claims.aal !== 'aal2') {
     return { status: nextLevel === 'aal2' ? 'needs-mfa-verification' : 'needs-mfa-enrolment', userId };
   }
-  if (claims.user_metadata?.must_change_password === true) return { status: 'needs-password-change', userId };
+  if (claims.app_metadata?.must_change_password === true) return { status: 'needs-password-change', userId };
   return { status: 'ok', userId };
 }
 

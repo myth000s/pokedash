@@ -3,7 +3,7 @@ import { proxyDecision } from './paths';
 
 const aal1 = { sub: 'u', aal: 'aal1' };
 const aal2 = { sub: 'u', aal: 'aal2' };
-const mustChange = { ...aal2, user_metadata: { must_change_password: true } };
+const mustChange = { ...aal2, app_metadata: { must_change_password: true } };
 
 describe('proxyDecision', () => {
   it.each([

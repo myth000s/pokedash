@@ -2,6 +2,8 @@
 //   npm run user[:prod] -- add <email>     creates a confirmed account with a random starting password
 //   npm run user[:prod] -- reset <email>   gives an existing account a new starting password
 // Both print the starting password once and flag the account so the user must change it.
+// The flag lives in app_metadata, which only the secret key can write; a database trigger clears it
+// when the user sets their own password (drizzle/0012_auth_hardening.sql).
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { generateStartingPassword } from '../src/auth/password';
@@ -21,15 +23,26 @@ function apiFailure(action: string, error: ApiError): string {
   return `Could not ${action} (${error.code ?? `HTTP ${error.status}`}).`;
 }
 
+/**
+ * Sets the must-change flag in an update of its own, after the password: the trigger clears the
+ * flag on any password update that leaves it unchanged, so it must not ride along with one.
+ * Reads the account back, so a flag that didn't stick is an error, not a silent gap.
+ */
+async function flagPasswordChange(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.auth.admin.updateUserById(id, { app_metadata: { must_change_password: true } });
+  if (error) throw new UserScriptError(apiFailure('flag the starting password', error));
+  const { data, error: readError } = await supabase.auth.admin.getUserById(id);
+  if (readError) throw new UserScriptError(apiFailure('check the account', readError));
+  if (data.user?.app_metadata?.must_change_password !== true) {
+    throw new UserScriptError('The account has its starting password, but the must-change flag did not stick. Run reset again.');
+  }
+}
+
 async function addUser(supabase: SupabaseClient, email: string, password: string): Promise<void> {
-  const { error } = await supabase.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { must_change_password: true },
-  });
+  const { data, error } = await supabase.auth.admin.createUser({ email, password, email_confirm: true });
   if (error?.code === 'email_exists') throw new UserScriptError('That email already has an account. Use reset to give it a new starting password.');
   if (error) throw new UserScriptError(apiFailure('add the user', error));
+  await flagPasswordChange(supabase, data.user.id);
 }
 
 async function findUserId(supabase: SupabaseClient, email: string): Promise<string | null> {
@@ -47,11 +60,9 @@ async function findUserId(supabase: SupabaseClient, email: string): Promise<stri
 async function resetUser(supabase: SupabaseClient, email: string, password: string): Promise<void> {
   const id = await findUserId(supabase, email);
   if (!id) throw new UserScriptError('No account has that email. Use add to create one.');
-  const { error } = await supabase.auth.admin.updateUserById(id, {
-    password,
-    user_metadata: { must_change_password: true },
-  });
+  const { error } = await supabase.auth.admin.updateUserById(id, { password });
   if (error) throw new UserScriptError(apiFailure('reset the password', error));
+  await flagPasswordChange(supabase, id);
 }
 
 async function main(): Promise<void> {

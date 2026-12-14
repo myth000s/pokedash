@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createSupabaseServerClient } from '@/auth/supabase';
 import { passwordSchema } from '@/auth/password';
+import { allowAuthAttempt } from '@/auth/rateLimit';
 import { getAuthState, requireAuthState } from '@/auth/session';
 import { statusPath } from '@/auth/state';
 
@@ -25,6 +26,7 @@ const PASSWORDS_DIFFER = "The passwords don't match.";
 const SAME_PASSWORD = 'Choose a password different from the starting one.';
 const WEAK_PASSWORD = 'Choose a stronger password.';
 const PASSWORD_UNAVAILABLE = "The password can't be changed right now. Try again in a few minutes.";
+const WRONG_CURRENT_PASSWORD = 'Your current password is wrong.';
 
 const emailSchema = z.email().max(254);
 const CODE_PATTERN = /^\d{6}$/;
@@ -71,6 +73,7 @@ function codeError(error: ApiError): string {
 }
 
 function passwordError(error: ApiError): string {
+  if (error.code === 'current_password_invalid' || error.code === 'current_password_required') return WRONG_CURRENT_PASSWORD;
   if (error.code === 'same_password') return SAME_PASSWORD;
   if (error.code === 'weak_password') return WEAK_PASSWORD;
   if (error.status === 429) return RATE_LIMITED;
@@ -85,6 +88,7 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
   if (!emailSchema.safeParse(email).success) return { error: INVALID_EMAIL };
   // The user script and the password change both enforce this rule, so no account has a password outside it.
   if (!passwordSchema.safeParse(password).success) return { error: WRONG_CREDENTIALS };
+  if (!(await allowAuthAttempt())) return { error: RATE_LIMITED };
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: UNAVAILABLE };
@@ -139,6 +143,7 @@ export async function verifyMfa(_prev: FormState, form: FormData): Promise<FormS
   const postedFactorId = field(form, 'factorId');
 
   await requireAuthState(['needs-mfa-enrolment', 'needs-mfa-verification']);
+  if (!(await allowAuthAttempt())) return { error: RATE_LIMITED };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: UNAVAILABLE };
 
@@ -163,20 +168,27 @@ export async function verifyMfa(_prev: FormState, form: FormData): Promise<FormS
 }
 
 /**
- * Sets the user's own password and clears the must-change flag. AAL2 only (ruling R2): MFA comes
- * first, and Supabase may refuse a password update at AAL1 once a factor is enrolled.
+ * Sets the user's own password. AAL2 only (ruling R2): MFA comes first, and Supabase may refuse a
+ * password update at AAL1 once a factor is enrolled. The current password is required too
+ * (Supabase checks it, with "require current password" switched on), so a stolen session alone
+ * can't take over the account. Supabase clears the must-change flag in app_metadata with the new
+ * password (a database trigger, see drizzle/0012_auth_hardening.sql).
  */
 export async function changePassword(_prev: FormState, form: FormData): Promise<FormState> {
+  const current = field(form, 'current');
   const password = field(form, 'password');
+  // Every pokedash password fits the schema, so anything else can't be the current one.
+  if (!passwordSchema.safeParse(current).success) return { error: WRONG_CURRENT_PASSWORD };
   if (!passwordSchema.safeParse(password).success) return { error: PASSWORD_LENGTH };
   if (field(form, 'confirm') !== password) return { error: PASSWORDS_DIFFER };
 
   await requireAuthState(['needs-password-change', 'ok']);
+  if (!(await allowAuthAttempt())) return { error: RATE_LIMITED };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: PASSWORD_UNAVAILABLE };
 
   try {
-    const { error } = await supabase.auth.updateUser({ password, data: { must_change_password: false } });
+    const { error } = await supabase.auth.updateUser({ password, current_password: current });
     if (error) return { error: passwordError(error) };
     // The JWT keeps the old flag until it is reissued, and the proxy routes by the JWT.
     const refreshed = await supabase.auth.refreshSession();

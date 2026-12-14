@@ -65,6 +65,13 @@ export default function DatenschutzPage() {
         unbefugtem Zugriff.
       </p>
       <p>
+        Zum Schutz vor dem Ausprobieren von Passwörtern und Codes speichert pokedash bei jedem
+        Anmeldeversuch, jeder Code-Eingabe und jeder Passwortänderung einen Hashwert deiner
+        IP-Adresse mit dem Zeitpunkt in der Datenbank. Wer zu viele Versuche in kurzer Zeit
+        unternimmt, muss einige Minuten warten. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO;
+        das berechtigte Interesse liegt im Schutz der Konten vor unbefugtem Zugriff.
+      </p>
+      <p>
         Mit Supabase besteht ein Auftragsverarbeitungsvertrag mit
         EU-Standardvertragsklauseln (Art. 46 Abs. 2 lit. c DSGVO). Er sichert einen möglichen
         Zugriff aus den USA ab.
@@ -109,11 +116,18 @@ export default function DatenschutzPage() {
         </li>
         <li>Audit-Log der Anmeldung (mit IP-Adresse): Einträge werden nach 30 Tagen gelöscht.</li>
         <li>
+          Anmeldeversuche (Hashwert der IP-Adresse mit Zeitpunkt): Sie werden nach einem Tag
+          gelöscht.
+        </li>
+        <li>
           Server-Logs bei Vercel und Supabase: nach den Aufbewahrungsfristen der jeweiligen
           Anbieter.
         </li>
       </ul>
-      <p>Ein automatischer Lauf führt diese Löschungen einmal täglich durch.</p>
+      <p>
+        Automatische Läufe führen diese Löschungen durch: für die Anmeldeversuche stündlich,
+        für die übrigen Daten einmal täglich.
+      </p>
 
       <h2>10. Rechte</h2>
       <p>
@@ -140,7 +154,7 @@ export default function DatenschutzPage() {
       </p>
 
       <h2>12. Stand</h2>
-      <p>Oktober 2026</p>
+      <p>Dezember 2026</p>
     </LegalPanel>
   );
 }

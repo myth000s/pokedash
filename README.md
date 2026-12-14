@@ -66,7 +66,7 @@ Do these steps in order. You click through each provider's website yourself and 
 ### 1. Supabase project
 
 1. Create a project on the Free plan in an EU region (pokedash uses Ireland, eu-west-1). Note the project reference (`<project-ref>`).
-2. Database settings: turn on "Enforce SSL".
+2. Database settings: turn on "Enforce SSL". (The app and the ingest also insist on TLS themselves for any database that isn't on your PC.)
 3. Data API: pokedash never uses it, but **don't turn it off**. With the Data API off, Supabase still runs PostgREST against a placeholder schema that doesn't exist, and PostgREST reconnects about every 50 seconds. On the Free instance this slowed the database down until every query timed out (December 2026). Instead, expose one empty schema:
    - In the SQL editor, run `create schema if not exists api; revoke all on schema api from public, anon, authenticated;`
    - Settings, Data API: Exposed schemas: only `api` (remove `public` and `graphql_public`). Extra search path can stay.
@@ -76,9 +76,10 @@ Do these steps in order. You click through each provider's website yourself and 
    - "Allow new users to sign up": off.
    - Email provider: **leave it on.** Password login depends on it. ("Confirm email" doesn't matter, because accounts are created already confirmed.)
    - Minimum password length: 12.
+   - "Require current password when updating": on. The password page asks for it, so a stolen session alone can't change the password.
    - Multi-factor authentication: enable TOTP.
    - Site URL: your Vercel address. You only get it in step 7, so fill it in there, before anyone logs in.
-5. JWT signing keys: check that asymmetric signing keys are active, so the app can verify sessions itself.
+5. JWT signing keys: check that asymmetric signing keys are active, so the app can verify sessions itself. Then revoke the legacy JWT secret and, on the API keys page, disable the legacy `anon` and `service_role` keys. pokedash only uses the publishable and secret keys (`sb_publishable_…`, `sb_secret_…`).
 6. In the dashboard's legal documents section, conclude Supabase's data processing agreement (DPA). The privacy page says one exists. Vercel's DPA is part of its terms.
 
 ### 2. Your PC: `.env.supabase` and the migrations
@@ -121,7 +122,9 @@ Supabase Auth keeps login audit entries (with the IP address) and sessions (with
 - Auth audit-log entries older than 30 days
 - sessions without activity for 30 days, together with their refresh tokens, so that browser has to log in again
 
-The privacy page promises these 30 days, so don't skip this step. Running the file again is safe because it replaces the job. To check it, `select jobname, schedule, active from cron.job;` lists `pokedash-auth-retention`, and after the first night `cron.job_run_details` shows its runs as `succeeded`.
+A second, hourly job (`pokedash-auth-attempts-retention`) deletes the app's own login-attempt records (a hash of the IP address, for the login rate limit) once they are a day old. Run the file after `npm run db:migrate:prod`, because that table comes from a migration.
+
+The privacy page promises these periods, so don't skip this step. Running the file again is safe because it replaces the jobs. To check it, `select jobname, schedule, active from cron.job;` lists both jobs, and after the first night `cron.job_run_details` shows their runs as `succeeded`.
 
 ### 5. GitHub
 
@@ -191,7 +194,7 @@ Have the Impressum and Datenschutz pages checked by a German legal-text service 
 
 ## Free-tier limits and known limits
 
-- Supabase's rate limits for sign-in and code checks count the server's address, not the visitor's, so many failed attempts by anyone can briefly block logins for everyone.
+- Supabase's rate limits for sign-in and code checks count the server's address, not the visitor's. The app therefore keeps its own limit per visitor: 10 login, code and password-change attempts per IP address in 10 minutes (`src/auth/rateLimit.ts`). Supabase's limit still applies on top, so a flood of failed attempts from many addresses can briefly block logins for everyone.
 - GitHub pauses scheduled workflows after 60 days without repository activity. The database's trigger starts the workflows anyway, but the fallback schedules stop; open the Actions tab and turn them back on.
 - Supabase Free pauses a project after 7 idle days. The 30-minute ingest keeps it awake as long as it runs.
 - The database limit is 500 MB. The daily job warns at 400 MB and the run turns red; shorten the retention then.

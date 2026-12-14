@@ -19,9 +19,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('updateSession', () => {
   it('reads the verified claims', async () => {
-    getClaims.mockResolvedValue({ data: { claims: { sub: 'u1', aal: 'aal2', user_metadata: { must_change_password: 'yes' } } }, error: null });
+    getClaims.mockResolvedValue({ data: { claims: { sub: 'u1', aal: 'aal2', app_metadata: { must_change_password: 'yes' } } }, error: null });
     const { response, claims } = await updateSession(request());
-    expect(claims).toEqual({ sub: 'u1', aal: 'aal2', user_metadata: { must_change_password: false } });
+    expect(claims).toEqual({ sub: 'u1', aal: 'aal2', app_metadata: { must_change_password: false } });
     expect(response.status).toBe(200);
   });
 

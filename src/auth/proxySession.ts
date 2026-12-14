@@ -31,10 +31,10 @@ export async function updateSession(request: NextRequest): Promise<{ response: N
     });
     const { data, error } = await supabase.auth.getClaims();
     if (error || !data?.claims?.sub) return { response, claims: null };
-    const { sub, aal, user_metadata } = data.claims;
+    const { sub, aal, app_metadata } = data.claims;
     return {
       response,
-      claims: { sub, aal, user_metadata: { must_change_password: user_metadata?.must_change_password === true } },
+      claims: { sub, aal, app_metadata: { must_change_password: app_metadata?.must_change_password === true } },
     };
   } catch {
     return { response, claims: null };

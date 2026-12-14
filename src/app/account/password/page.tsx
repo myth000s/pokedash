@@ -20,7 +20,10 @@ async function Password() {
           ? 'Replace the starting password from the owner with one only you know.'
           : 'Choose a new password for your account.'}
       </p>
-      <PasswordForm action={changePassword} />
+      <PasswordForm
+        action={changePassword}
+        currentLabel={state.status === 'needs-password-change' ? 'Starting password' : 'Current password'}
+      />
     </>
   );
 }
