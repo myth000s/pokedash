@@ -101,3 +101,21 @@ export const usReferencePrices = pgTable(
   },
   (t) => [unique('us_reference_prices_product_day_uq').on(t.productId, t.capturedDay)],
 );
+
+/**
+ * One row per ingest run, so the dashboard can tell fresh data from a failing or stalled ingest.
+ * A run stopped from outside (job timeout, the run deadline) stays 'running'; readers treat an
+ * old 'running' row as failed.
+ */
+export const ingestionRuns = pgTable(
+  'ingestion_runs',
+  {
+    id: serial('id').primaryKey(),
+    mode: text('mode').notNull(), // 'listings' | 'daily' | 'all'
+    status: text('status').notNull(), // 'running' | 'success' | 'failed'
+    startedAt: ts('started_at').notNull(),
+    finishedAt: ts('finished_at'),
+    error: text('error'), // first error lines of a failed run, cut short
+  },
+  (t) => [index('ingestion_runs_started_at_idx').on(t.startedAt)],
+);

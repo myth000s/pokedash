@@ -46,7 +46,7 @@ On the first login you sign in with the starting password, set up an authenticat
 |---|---|---|
 | Website | Vercel (Hobby, region fra1) | Serves the Next.js app. It only reads the database. |
 | Database and logins | Supabase (Free, Ireland, eu-west-1) | Holds the Postgres database and the accounts. You log in with a password plus a code from an authenticator app (TOTP). |
-| Data updates | GitHub Actions | `ingest-listings` runs every 30 minutes and its CardTrader listings are the basis of the market values; `ingest-daily` runs once a day (Cardmarket catalogue and price guide notes, US prices and exchange rate, cleanup and a database size check). They share a concurrency group, so they never run at the same time. |
+| Data updates | GitHub Actions, started by Supabase | `ingest-listings` runs every 30 minutes and its CardTrader listings are the basis of the market values; `ingest-daily` runs once a day (Cardmarket catalogue and price guide notes, US prices and exchange rate, cleanup and a database size check). A pg_cron job in the database starts both on time (`supabase/maintenance/ingest-trigger.sql`); GitHub's own schedules are only a fallback, because GitHub runs them late or not at all. They share a concurrency group, so they never run at the same time. Each run is logged in the `ingestion_runs` table, and the dashboard warns when the last run failed or the listings are older than 2 hours. |
 
 Nobody can sign up on their own: the owner creates accounts with a script, and pokedash sends no emails.
 
@@ -67,7 +67,11 @@ Do these steps in order. You click through each provider's website yourself and 
 
 1. Create a project on the Free plan in an EU region (pokedash uses Ireland, eu-west-1). Note the project reference (`<project-ref>`).
 2. Database settings: turn on "Enforce SSL".
-3. Settings, Data API: turn it off. pokedash never uses it.
+3. Data API: pokedash never uses it, but **don't turn it off**. With the Data API off, Supabase still runs PostgREST against a placeholder schema that doesn't exist, and PostgREST reconnects about every 50 seconds. On the Free instance this slowed the database down until every query timed out (December 2026). Instead, expose one empty schema:
+   - In the SQL editor, run `create schema if not exists api; revoke all on schema api from public, anon, authenticated;`
+   - Settings, Data API: Exposed schemas: only `api` (remove `public` and `graphql_public`). Extra search path can stay.
+
+   The schema holds no tables and grants nothing, so the Data API still exposes nothing.
 4. Authentication settings:
    - "Allow new users to sign up": off.
    - Email provider: **leave it on.** Password login depends on it. ("Confirm email" doesn't matter, because accounts are created already confirmed.)
@@ -149,7 +153,9 @@ Merge the pull request for `feat/online` into `main` once its CI checks are gree
 
 ### 8. First data
 
-In GitHub, open the Actions tab, choose `Ingest daily` and press "Run workflow". It has to finish green, and its log shows only counts. `Ingest listings` has been running by itself every 30 minutes since the merge; you can also start it by hand.
+In GitHub, open the Actions tab, choose `Ingest daily` and press "Run workflow". It has to finish green, and its log shows only counts. `Ingest listings` has been running by itself since the merge; you can also start it by hand.
+
+Then set up the 30-minute trigger: follow the steps at the top of `supabase/maintenance/ingest-trigger.sql` (a fine-grained GitHub token with Actions read/write on this repository only, stored in Supabase Vault), then run the file in the SQL editor. Without it the data goes stale for hours: GitHub ran the 30-minute schedule only 3 to 4 times a day. Renew the token before it expires.
 
 ### 9. Users
 
@@ -181,12 +187,13 @@ Have the Impressum and Datenschutz pages checked by a German legal-text service 
 - Forgotten password: `npm run user:prod -- reset <email>`. It prints a new starting password once, and the person chooses a new one at the next login. If the account may be compromised, also end that user's active sessions in the Supabase dashboard (Auth, Users).
 - Lost authenticator: in the Supabase dashboard, open Auth, Users, pick the user and remove their MFA factor. At the next login they set up a new authenticator.
 - Change the Impressum: edit the `IMPRINT_*` variables on Vercel, then redeploy.
+- Yellow notice on the dashboard ("The last data update failed" or "Listings may be out of date"): open the Actions tab. A red run's log names the step and the error. If no runs started at all, check the trigger with the queries at the top of `supabase/maintenance/ingest-trigger.sql`; an expired GitHub token is the usual cause. The daily run also turns red when no ingest run succeeded in the 2 hours before it, so GitHub emails you about a stalled trigger.
 
 ## Free-tier limits and known limits
 
 - Supabase's rate limits for sign-in and code checks count the server's address, not the visitor's, so many failed attempts by anyone can briefly block logins for everyone.
-- GitHub pauses scheduled workflows after 60 days without repository activity. If the data goes stale, open the Actions tab and turn them back on.
-- Supabase Free pauses a project after 7 idle days. The 30-minute ingest keeps it awake as long as the GitHub schedule runs.
+- GitHub pauses scheduled workflows after 60 days without repository activity. The database's trigger starts the workflows anyway, but the fallback schedules stop; open the Actions tab and turn them back on.
+- Supabase Free pauses a project after 7 idle days. The 30-minute ingest keeps it awake as long as it runs.
 - The database limit is 500 MB. The daily job warns at 400 MB and the run turns red; shorten the retention then.
 - Both ingest workflows share one concurrency group, and GitHub may drop a pending scheduled run when another one queues behind it. A daily run can therefore be skipped now and then without an error. The next day's run catches up.
 

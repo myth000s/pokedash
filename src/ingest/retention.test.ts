@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { cleanupOldData, databaseSizeBytes } from './retention';
-import { benchmarkSnapshots, listingPriceHistory, listings, products, usReferencePrices } from '@/db/schema';
+import { benchmarkSnapshots, ingestionRuns, listingPriceHistory, listings, products, usReferencePrices } from '@/db/schema';
 import type { Db } from '@/db/client';
 import { createTestDb } from '../../test/helpers/db';
 
@@ -42,15 +42,20 @@ beforeEach(async () => {
     { productId: p.id, capturedAt: daysAgo(31) },
     { productId: p.id, capturedAt: daysAgo(29) },
   ]);
+  await db.insert(ingestionRuns).values([
+    { mode: 'listings', status: 'success', startedAt: daysAgo(31), finishedAt: daysAgo(31) },
+    { mode: 'listings', status: 'success', startedAt: daysAgo(29), finishedAt: daysAgo(29) },
+  ]);
 });
 
 describe('cleanupOldData', () => {
   it('deletes data past its retention and keeps the rest', async () => {
-    expect(await cleanupOldData(db, NOW)).toEqual({ listings: 1, priceHistory: 2, usPrices: 1, benchmarks: 1 });
+    expect(await cleanupOldData(db, NOW)).toEqual({ listings: 1, priceHistory: 2, usPrices: 1, benchmarks: 1, runs: 1 });
     expect((await db.select().from(listings)).map((l) => l.externalId).sort()).toEqual(['available', 'recent']);
     expect(await db.select().from(listingPriceHistory)).toHaveLength(1);
     expect(await db.select().from(usReferencePrices)).toHaveLength(1);
     expect(await db.select().from(benchmarkSnapshots)).toHaveLength(1);
+    expect(await db.select().from(ingestionRuns)).toHaveLength(1);
   });
 });
 

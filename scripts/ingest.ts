@@ -5,7 +5,8 @@ import { checkDatabase } from '../src/db/preflight';
 import { describeError } from '../src/lib/errors';
 import { fetchJson, fetchText } from '../src/lib/http';
 import { cleanupOldData, databaseSizeBytes } from '../src/ingest/retention';
-import { DB_SIZE_ALERT_BYTES } from '../src/config/settings';
+import { DB_SIZE_ALERT_BYTES, INGEST_STALE_AFTER_MINUTES } from '../src/config/settings';
+import { finishRun, getIngestStatus, startRun } from '../src/ingest/runLog';
 import { missingIngestSecrets, parseIngestMode, runIngestion, type IngestMode, type IngestionReport } from '../src/ingest/run';
 import { createCardTraderClient } from '../src/providers/cardtrader/client';
 import { createCardTraderProvider } from '../src/providers/cardtrader/provider';
@@ -17,6 +18,15 @@ import type { ListingProvider } from '../src/providers/types';
 const RUN_DEADLINE_MS = 13 * 60 * 1000;
 /** The step the run is in, named by the deadline message. */
 let currentStep = 'start';
+/** Error lines of this run, stored with its ingestion_runs row. */
+const runErrors: string[] = [];
+
+/** Prints an error line, keeps it for the run log and turns the run red. */
+function fail(line: string) {
+  console.log(line);
+  runErrors.push(line.trim());
+  process.exitCode = 1;
+}
 
 /** Prints one set's report; any error sets the exit code. */
 function printReport(r: IngestionReport) {
@@ -24,15 +34,13 @@ function printReport(r: IngestionReport) {
   if (!r.cardmarket) {
     // listings mode: no Cardmarket step
   } else if ('error' in r.cardmarket) {
-    console.log(`  Cardmarket: ERROR ${r.cardmarket.error}`);
-    process.exitCode = 1;
+    fail(`  ${r.set} Cardmarket: ERROR ${r.cardmarket.error}`);
   } else {
     console.log(`  Cardmarket: ${r.cardmarket.products} products, ${r.cardmarket.snapshots} new snapshots`);
   }
   for (const p of r.providers) {
     if (p.error !== undefined) {
-      console.log(`  ${p.marketplace}: ERROR ${p.error}`);
-      process.exitCode = 1;
+      fail(`  ${r.set} ${p.marketplace}: ERROR ${p.error}`);
     } else if (p.result) {
       const x = p.result;
       console.log(`  ${p.marketplace}: ${x.upserted} upserted, ${x.skipped} skipped, ${x.markedUnavailable} marked unavailable`);
@@ -41,21 +49,20 @@ function printReport(r: IngestionReport) {
   }
   if (r.fx) {
     if ('error' in r.fx) {
-      console.log(`  FX: ERROR ${r.fx.error}`);
-      process.exitCode = 1;
+      fail(`  FX: ERROR ${r.fx.error}`);
     } else {
       console.log(`  FX: ${r.fx.inserted ? 'stored' : 'already stored'} (${r.fx.rateDate})`);
     }
   }
   if (r.usPrices) {
     if (!('fetched' in r.usPrices)) {
-      console.log(`  US prices: ERROR ${r.usPrices.error}`);
-      process.exitCode = 1;
+      fail(`  ${r.set} US prices: ERROR ${r.usPrices.error}`);
     } else {
       const u = r.usPrices;
       const stop = u.stopReason === 'error' ? ` — stopped early: ERROR ${u.error}` : u.stoppedEarly ? ' — stopped early (daily credits used up)' : '';
-      console.log(`  US prices: ${u.fetched} fetched, ${u.alreadyToday} already today, ${u.noPrice} without price${u.failed > 0 ? `, ${u.failed} failed` : ''}${stop}`);
-      if (u.stopReason === 'error') process.exitCode = 1;
+      const line = `  US prices: ${u.fetched} fetched, ${u.alreadyToday} already today, ${u.noPrice} without price${u.failed > 0 ? `, ${u.failed} failed` : ''}${stop}`;
+      if (u.stopReason === 'error') fail(`  ${r.set}${line.slice(1)}`);
+      else console.log(line);
     }
   }
 }
@@ -76,8 +83,7 @@ async function main() {
   // A scheduled run fails on a missing secret (names only, never values). The rest of the run
   // still goes ahead, so the cleanup and the size check are not skipped.
   const missing = missingIngestSecrets(mode, process.env);
-  for (const name of missing) console.error(`${name} is not set: the --${mode} run needs it (GitHub secret of the same name).`);
-  if (missing.length > 0) process.exitCode = 1;
+  for (const name of missing) fail(`${name} is not set: the --${mode} run needs it (GitHub secret of the same name).`);
 
   const url = process.env.DATABASE_URL;
   if (!url) {
@@ -96,6 +102,7 @@ async function main() {
 
   // connect_timeout in seconds: a pooler that cannot reach the database fails fast instead of hanging.
   const db = createDb(url, { connect_timeout: 15 });
+  let runId: number | undefined;
   try {
     currentStep = 'Database check';
     const dbError = await checkDatabase(db, { log: (line) => console.error(line) });
@@ -106,6 +113,21 @@ async function main() {
       return;
     }
     console.log('Database check: ok');
+    const startedAt = new Date();
+    const status = await getIngestStatus(db, startedAt);
+    // The GitHub schedule is only a fallback for the database's own 30-minute trigger
+    // (supabase/maintenance/ingest-trigger.sql): it skips the run when one just succeeded.
+    const skipMinutes = Number(process.env.INGEST_SKIP_IF_RECENT_MINUTES ?? '');
+    if (skipMinutes > 0 && status.lastSuccessAt && startedAt.getTime() - status.lastSuccessAt.getTime() < skipMinutes * 60_000) {
+      console.log(`Skipped: the last successful run finished ${Math.round((startedAt.getTime() - status.lastSuccessAt.getTime()) / 60_000)} min ago.`);
+      return;
+    }
+    // The daily run also reports a stalled 30-minute trigger, so it does not go unnoticed for weeks.
+    if (mode === 'daily' && status.lastSuccessAt && startedAt.getTime() - status.lastSuccessAt.getTime() > INGEST_STALE_AFTER_MINUTES * 60_000) {
+      const hours = ((startedAt.getTime() - status.lastSuccessAt.getTime()) / 3_600_000).toFixed(1);
+      fail(`No successful ingest run in the last ${hours} h before this one: the 30-minute trigger is not working (see README, "Data updates").`);
+    }
+    runId = await startRun(db, mode, startedAt);
     // Each step and each set's result are printed as they happen, so a stalled run shows where it stopped.
     await runIngestion(
       db,
@@ -128,15 +150,24 @@ async function main() {
       currentStep = 'Cleanup';
       console.log('… Cleanup');
       const c = await cleanupOldData(db, new Date());
-      console.log(`Cleanup: ${c.listings} listings, ${c.priceHistory} price history, ${c.usPrices} US prices, ${c.benchmarks} benchmarks deleted`);
+      console.log(`Cleanup: ${c.listings} listings, ${c.priceHistory} price history, ${c.usPrices} US prices, ${c.benchmarks} benchmarks, ${c.runs} run log entries deleted`);
       const size = await databaseSizeBytes(db);
       console.log(`Database size: ${(size / 1024 / 1024).toFixed(1)} MB`);
       if (size > DB_SIZE_ALERT_BYTES) {
-        console.log('Database size over 400 MB: shorten retention');
+        fail('Database size over 400 MB: shorten retention');
+      }
+    }
+  } catch (err) {
+    fail(`Ingestion failed: ${describeError(err)}`);
+  } finally {
+    if (runId !== undefined) {
+      try {
+        await finishRun(db, runId, runErrors, new Date());
+      } catch (err) {
+        console.error(`Could not record the end of the run: ${describeError(err)}`);
         process.exitCode = 1;
       }
     }
-  } finally {
     await closeDb(db);
   }
 }

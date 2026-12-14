@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { createTestDb } from './helpers/db';
 import type { Db } from '@/db/client';
 
-const TABLES = ['products', 'benchmark_snapshots', 'listings', 'listing_price_history', 'fx_rates', 'us_reference_prices'];
+const TABLES = ['products', 'benchmark_snapshots', 'listings', 'listing_price_history', 'fx_rates', 'us_reference_prices', 'ingestion_runs'];
 const setupSql = [
   'CREATE ROLE anon NOLOGIN',
   'CREATE ROLE authenticated NOLOGIN',

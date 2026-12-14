@@ -78,6 +78,13 @@
       "when": 1797099706341,
       "tag": "0010_listing_price_history_listing_id_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797268968009,
+      "tag": "0011_ingestion_runs",
+      "breakpoints": true
     }
   ]
 }
