@@ -1,12 +1,30 @@
 import { createServer, type Server, type Socket } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { closeDb, createDb } from './client';
+import { closeDb, createDb, sslFor } from './client';
 
 describe('createDb', () => {
   it('disables prepared statements for the Supabase pooler', () => {
     const db = createDb('postgres://u:p@127.0.0.1:1/x');
     expect((db as unknown as { $client: { options: { prepare: boolean } } }).$client.options.prepare).toBe(false);
+  });
+  it('requires TLS for a remote database even when the URL does not ask for it', () => {
+    const ssl = (url: string) => (createDb(url) as unknown as { $client: { options: { ssl: unknown } } }).$client.options.ssl;
+    expect(ssl('postgres://u:p@aws-0-eu-west-1.pooler.supabase.com:6543/postgres')).toBe('require');
+    expect(ssl('postgres://u:p@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=disable')).toBe('require');
+    expect(ssl('postgres://u:p@127.0.0.1:54322/postgres')).toBe(false);
+  });
+});
+
+describe('sslFor', () => {
+  it('forces require for remote hosts and leaves local ones to their URL', () => {
+    expect(sslFor('postgresql://u:p@db.example.com:5432/postgres')).toBe('require');
+    expect(sslFor('postgresql://u:p@db.example.com:5432/postgres?sslmode=prefer')).toBe('require');
+    expect(sslFor('postgresql://u:p@db.example.com:5432/postgres?sslmode=require')).toBeUndefined();
+    expect(sslFor('postgresql://u:p@db.example.com:5432/postgres?sslmode=verify-full')).toBeUndefined();
+    expect(sslFor('postgresql://postgres:postgres@127.0.0.1:54322/postgres')).toBeUndefined();
+    expect(sslFor('postgresql://postgres:postgres@localhost:54322/postgres')).toBeUndefined();
+    expect(sslFor('not a url')).toBe('require');
   });
 });
 

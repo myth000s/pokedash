@@ -53,7 +53,7 @@ describe('getAuthState', () => {
     expect(await getAuthState()).toEqual({ status: 'needs-mfa-enrolment', userId: 'u1' });
   });
   it('reads the password-change flag from user metadata', async () => {
-    fakeClient({ data: { claims: { sub: 'u1', aal: 'aal2', user_metadata: { must_change_password: true } } }, error: null });
+    fakeClient({ data: { claims: { sub: 'u1', aal: 'aal2', app_metadata: { must_change_password: true } } }, error: null });
     expect(await getAuthState()).toEqual({ status: 'needs-password-change', userId: 'u1' });
   });
 });
@@ -68,7 +68,7 @@ describe('requireAuthState', () => {
     await expect(requireAal2()).rejects.toThrow('REDIRECT /login');
   });
   it('redirects a flagged user to the password page', async () => {
-    fakeClient({ data: { claims: { sub: 'u1', aal: 'aal2', user_metadata: { must_change_password: true } } }, error: null });
+    fakeClient({ data: { claims: { sub: 'u1', aal: 'aal2', app_metadata: { must_change_password: true } } }, error: null });
     await expect(requireAal2()).rejects.toThrow('REDIRECT /account/password');
   });
   it('returns an allowed state', async () => {

@@ -1,9 +1,11 @@
 import { format } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSupabaseServerClient } from '@/auth/supabase';
+import { allowAuthAttempt } from '@/auth/rateLimit';
 import { changePassword, signIn, signOut, startEnrolment, verifyMfa } from './actions';
 
 vi.mock('@/auth/supabase', () => ({ createSupabaseServerClient: vi.fn() }));
+vi.mock('@/auth/rateLimit', () => ({ allowAuthAttempt: vi.fn() }));
 vi.mock('next/navigation', () => ({
   redirect: vi.fn((path: string) => {
     throw new Error(`REDIRECT ${path}`);
@@ -11,6 +13,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 const createClient = vi.mocked(createSupabaseServerClient);
+const allowAttempt = vi.mocked(allowAuthAttempt);
 const signInWithPassword = vi.fn();
 const signOutMock = vi.fn();
 const getClaims = vi.fn();
@@ -47,7 +50,7 @@ const claimsFor = (status: Status) => {
   if (status === 'anonymous') return { data: null, error: null };
   const aal = status === 'needs-password-change' || status === 'ok' ? 'aal2' : 'aal1';
   return {
-    data: { claims: { sub: 'u1', aal, user_metadata: { must_change_password: status === 'needs-password-change' } } },
+    data: { claims: { sub: 'u1', aal, app_metadata: { must_change_password: status === 'needs-password-change' } } },
     error: null,
   };
 };
@@ -71,6 +74,7 @@ function factorsAre(...factors: ReturnType<typeof totpFactor>[]) {
 }
 
 beforeEach(() => {
+  allowAttempt.mockReset().mockResolvedValue(true);
   signInWithPassword.mockReset().mockResolvedValue({ data: { user: { id: 'u1' }, session: {} }, error: null });
   signOutMock.mockReset().mockResolvedValue({ error: null });
   listFactors.mockReset();
@@ -98,6 +102,15 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('signIn', () => {
+  it('refuses a visitor over the attempt limit without calling Supabase', async () => {
+    allowAttempt.mockResolvedValue(false);
+    expect(await signIn({}, form('a@b.de', 'x'.repeat(12)))).toEqual({ error: 'Too many attempts. Wait a few minutes and try again.' });
+    expect(signInWithPassword).not.toHaveBeenCalled();
+  });
+  it('counts no attempt for input that never reaches Supabase', async () => {
+    await signIn({}, form('not-an-email', 'x'.repeat(12)));
+    expect(allowAttempt).not.toHaveBeenCalled();
+  });
   it('normalizes the email before signing in', async () => {
     await expect(signIn({}, form(' Friend@Example.COM ', 'x'.repeat(12)))).rejects.toThrow('REDIRECT /mfa');
     expect(signInWithPassword).toHaveBeenCalledWith({ email: 'friend@example.com', password: 'x'.repeat(12) });
@@ -300,6 +313,13 @@ describe('verifyMfa', () => {
     expect(await verifyMfa({}, fd({ code: '987654' }))).toEqual({ error: 'Login is not available right now.' });
     expect(JSON.stringify(log.mock.calls)).not.toContain('987654');
   });
+  it('refuses a visitor over the attempt limit without checking the code', async () => {
+    sessionIs('needs-mfa-verification');
+    factorsAre(totpFactor('f1', 'verified'));
+    allowAttempt.mockResolvedValue(false);
+    expect(await verifyMfa({}, fd({ code: '123456' }))).toEqual({ error: 'Too many attempts. Wait a few minutes and try again.' });
+    expect(challengeAndVerify).not.toHaveBeenCalled();
+  });
   it('sends sessions that are already at AAL2 on without verifying again', async () => {
     sessionIs('ok');
     await expect(verifyMfa({}, fd({ code: '123456' }))).rejects.toThrow('REDIRECT /');
@@ -309,19 +329,39 @@ describe('verifyMfa', () => {
 
 describe('changePassword', () => {
   beforeEach(() => sessionIs('needs-password-change', 'ok'));
-  const twice = (password: string) => fd({ password, confirm: password });
+  const CURRENT = 'starting-password-24ch';
+  const twice = (password: string) => fd({ current: CURRENT, password, confirm: password });
 
   it('validates the new password', async () => {
-    expect(await changePassword({}, fd({ password: 'short', confirm: 'short' }))).toEqual({ error: 'Use 12 to 72 characters.' });
+    expect(await changePassword({}, fd({ current: CURRENT, password: 'short', confirm: 'short' }))).toEqual({ error: 'Use 12 to 72 characters.' });
     expect(await changePassword({}, twice('x'.repeat(73)))).toEqual({ error: 'Use 12 to 72 characters.' });
-    expect(await changePassword({}, fd({ password: 'a'.repeat(12), confirm: 'b'.repeat(12) }))).toEqual({ error: "The passwords don't match." });
+    expect(await changePassword({}, fd({ current: CURRENT, password: 'a'.repeat(12), confirm: 'b'.repeat(12) }))).toEqual({ error: "The passwords don't match." });
     expect(updateUser).not.toHaveBeenCalled();
   });
-  it('clears the change flag and goes home', async () => {
-    await expect(changePassword({}, fd({ password: 'a'.repeat(12), confirm: 'a'.repeat(12) }))).rejects.toThrow('REDIRECT /');
-    expect(updateUser).toHaveBeenCalledWith({ password: 'a'.repeat(12), data: { must_change_password: false } });
+  it('needs the current password', async () => {
+    expect(await changePassword({}, fd({ password: 'a'.repeat(12), confirm: 'a'.repeat(12) }))).toEqual({ error: 'Your current password is wrong.' });
+    expect(await changePassword({}, fd({ current: 'short', password: 'a'.repeat(12), confirm: 'a'.repeat(12) }))).toEqual({ error: 'Your current password is wrong.' });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+  it('sends the current password with the new one, refreshes the session and goes home', async () => {
+    await expect(changePassword({}, twice('a'.repeat(12)))).rejects.toThrow('REDIRECT /');
+    expect(updateUser).toHaveBeenCalledWith({ password: 'a'.repeat(12), current_password: CURRENT });
     expect(refreshSession).toHaveBeenCalledOnce();
     expect(refreshSession.mock.invocationCallOrder[0]).toBeGreaterThan(updateUser.mock.invocationCallOrder[0]);
+  });
+  it('says when Supabase rejects the current password', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    updateUser.mockResolvedValueOnce(apiError(400, 'current_password_invalid'));
+    expect(await changePassword({}, twice('a'.repeat(12)))).toEqual({ error: 'Your current password is wrong.' });
+    updateUser.mockResolvedValueOnce(apiError(400, 'current_password_required'));
+    expect(await changePassword({}, twice('a'.repeat(12)))).toEqual({ error: 'Your current password is wrong.' });
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+  it('refuses a visitor over the attempt limit without calling Supabase', async () => {
+    allowAttempt.mockResolvedValue(false);
+    expect(await changePassword({}, twice('a'.repeat(12)))).toEqual({ error: 'Too many attempts. Wait a few minutes and try again.' });
+    expect(updateUser).not.toHaveBeenCalled();
   });
   it('lets a fully signed-in user change their password too', async () => {
     sessionIs('ok');
@@ -340,7 +380,7 @@ describe('changePassword', () => {
     expect(await changePassword({}, twice('a'.repeat(12)))).toEqual({ error: 'Choose a password different from the starting one.' });
     expect(refreshSession).not.toHaveBeenCalled();
   });
-  it('reports other failures without logging the password', async () => {
+  it('reports other failures without logging either password', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const password = 'my-new-secret-pw';
     updateUser.mockResolvedValueOnce(apiError(422, 'weak_password'));
@@ -352,5 +392,6 @@ describe('changePassword', () => {
     updateUser.mockRejectedValueOnce(new Error('socket hang up'));
     expect(await changePassword({}, twice(password))).toEqual({ error: "The password can't be changed right now. Try again in a few minutes." });
     expect(JSON.stringify(log.mock.calls)).not.toContain(password);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(CURRENT);
   });
 });

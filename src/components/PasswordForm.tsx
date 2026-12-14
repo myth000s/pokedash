@@ -7,16 +7,31 @@ const input =
   'mt-1.5 block min-h-11 w-full rounded-[10px] border border-white/40 bg-white/[0.06] px-3 text-base text-ink placeholder:text-mute focus:border-gold';
 
 /**
- * The new password, twice. The server action checks the length and the match: no maxLength here,
- * so a longer pasted password is refused with a message instead of silently cut short.
+ * The current password, then the new one twice. The server action checks the length and the match:
+ * no maxLength here, so a longer pasted password is refused with a message instead of silently cut short.
  */
-export function PasswordForm({ action }: { action: (prev: FormState, form: FormData) => Promise<FormState> }) {
+export function PasswordForm({ action, currentLabel = 'Current password' }: {
+  action: (prev: FormState, form: FormData) => Promise<FormState>;
+  currentLabel?: string;
+}) {
   const [state, formAction, pending] = useActionState(action, {});
   // Hidden while pending, so a repeated error is re-inserted and announced again.
   const error = pending ? undefined : state.error;
   const errorId = error ? 'password-error' : undefined;
   return (
     <form action={formAction} className="flex flex-col gap-4">
+      <div>
+        <label htmlFor="current" className="text-sm font-medium text-ink">{currentLabel}</label>
+        <input
+          id="current"
+          name="current"
+          type="password"
+          autoComplete="current-password"
+          required
+          aria-describedby={errorId}
+          className={input}
+        />
+      </div>
       <div>
         <label htmlFor="password" className="text-sm font-medium text-ink">New password</label>
         <input

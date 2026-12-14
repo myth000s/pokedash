@@ -2,6 +2,8 @@ export type Header = { key: string; value: string };
 
 // Nonce-based CSP is incompatible with the prerendered static shell, so
 // script-src allows 'unsafe-inline' for Next's inline bootstrap scripts.
+// Next's experimental SRI (experimental.sri) doesn't change that: it hashes the script files, not
+// the inline scripts, and without 'unsafe-inline' the browser blocks them (tried December 2026).
 // test/no-raw-html.test.ts pins that no code renders raw HTML.
 export function securityHeaders({ dev }: { dev: boolean }): Header[] {
   const csp = [

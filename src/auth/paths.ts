@@ -18,7 +18,7 @@ export function proxyDecision(pathname: string, claims: SessionClaims | null): P
   if (claims.aal !== 'aal2') {
     return pathname === '/mfa' ? { action: 'next' } : { action: 'redirect', to: '/mfa' };
   }
-  if (claims.user_metadata?.must_change_password === true && pathname !== '/account/password') {
+  if (claims.app_metadata?.must_change_password === true && pathname !== '/account/password') {
     return { action: 'redirect', to: '/account/password' };
   }
   return { action: 'next' };

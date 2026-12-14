@@ -8,11 +8,11 @@ export async function getAuthState(): Promise<AuthState> {
   if (!supabase) return { status: 'anonymous' };
   const { data, error } = await supabase.auth.getClaims();
   if (error || !data?.claims) return { status: 'anonymous' };
-  const { sub, aal, user_metadata } = data.claims;
+  const { sub, aal, app_metadata } = data.claims;
   const claims: SessionClaims = {
     sub,
     aal,
-    user_metadata: { must_change_password: user_metadata?.must_change_password === true },
+    app_metadata: { must_change_password: app_metadata?.must_change_password === true },
   };
   let nextLevel: 'aal1' | 'aal2' | null = null;
   if (aal !== 'aal2') {
