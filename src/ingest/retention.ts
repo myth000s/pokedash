@@ -1,7 +1,7 @@
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { RETENTION_DAYS } from '@/config/settings';
-import { benchmarkSnapshots, listingPriceHistory, listings, usReferencePrices } from '@/db/schema';
+import { benchmarkSnapshots, ingestionRuns, listingPriceHistory, listings, usReferencePrices } from '@/db/schema';
 
 const DAY_MS = 86_400_000;
 const cutoff = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS);
@@ -11,6 +11,7 @@ export interface CleanupResult {
   priceHistory: number;
   usPrices: number;
   benchmarks: number;
+  runs: number;
 }
 
 /** Deletes rows past their retention in one transaction. */
@@ -41,11 +42,16 @@ export async function cleanupOldData(db: Db, now: Date): Promise<CleanupResult> 
       .delete(benchmarkSnapshots)
       .where(lt(benchmarkSnapshots.capturedAt, cutoff(now, RETENTION_DAYS.benchmarkSnapshots)))
       .returning({ id: benchmarkSnapshots.id });
+    const runs = await tx
+      .delete(ingestionRuns)
+      .where(lt(ingestionRuns.startedAt, cutoff(now, RETENTION_DAYS.ingestionRuns)))
+      .returning({ id: ingestionRuns.id });
     return {
       listings: deletedListings.length,
       priceHistory: expiringHistory.length + oldHistory.length,
       usPrices: us.length,
       benchmarks: bench.length,
+      runs: runs.length,
     };
   });
 }

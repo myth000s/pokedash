@@ -34,7 +34,16 @@ export const RETENTION_DAYS = {
   listingPriceHistory: 90,
   usReferencePrices: 30,
   benchmarkSnapshots: 30,
+  ingestionRuns: 30,
 } as const;
 
 /** The daily run fails when the database grows past this size. */
 export const DB_SIZE_ALERT_BYTES = 400 * 1024 * 1024;
+
+/**
+ * Ingest health. Listings are fetched every 30 minutes; the dashboard warns when the newest
+ * successful run is older than this, and treats a run still 'running' after
+ * INGEST_RUN_STALE_MINUTES as failed (the job timeout is 15 minutes).
+ */
+export const INGEST_STALE_AFTER_MINUTES = 120;
+export const INGEST_RUN_STALE_MINUTES = 20;

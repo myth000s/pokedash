@@ -29,3 +29,6 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.INGEST_DATABASE_URL }}
           CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
+          # The database's pg_cron job starts this workflow every 30 minutes (workflow_dispatch).
+          # GitHub's own schedule is only a fallback: such a run skips itself after a recent success.
+          INGEST_SKIP_IF_RECENT_MINUTES: ${{ github.event_name == 'schedule' && '20' || '' }}
